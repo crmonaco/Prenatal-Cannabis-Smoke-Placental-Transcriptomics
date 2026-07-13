@@ -27,7 +27,7 @@ English
 Cristina Monaco\
 McMaster University\
 Department of Medical Sciences\
-Email: [monacc1\@mcmaster.ca](mailto:monacc1@mcmaster.ca){.email}
+Email: [monacc1\@mcmaster.ca](mailto:monacc1@mcmaster.ca)
 
 ### Funding
 
