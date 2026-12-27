@@ -80,6 +80,12 @@ if (anyDuplicated(names(gene_ranks_entrez)) > 0) {
   stop("Ranked Entrez gene list contains duplicated Entrez IDs.")
 }
 
+# Verify that the updated ranked gene list is being used.
+
+stopifnot(length(gene_ranks_entrez) == 14834)
+stopifnot(all(is.finite(gene_ranks_entrez)))
+stopifnot(!is.unsorted(-gene_ranks_entrez))
+
 
 # -----------------------------
 # 5. Create output directories
@@ -107,7 +113,7 @@ gsea_kegg <- gseKEGG(
   organism = "mmu",
   minGSSize = 15,
   maxGSSize = 300,
-  pvalueCutoff = 0.05,
+  pvalueCutoff = 1,
   pAdjustMethod = "BH",
   verbose = FALSE
 )
@@ -128,7 +134,7 @@ if (nrow(df_kegg) > 0 && "core_enrichment" %in% colnames(df_kegg)) {
 }
 
 df_kegg_sig <- df_kegg %>%
-  filter(p.adjust < 0.05)
+  filter(!is.na(p.adjust), p.adjust < 0.05)
 
 
 # -----------------------------
@@ -161,10 +167,21 @@ write.csv(
 
 if (nrow(df_kegg_sig) > 0) {
   
-  df_kegg_plot <- df_kegg_sig %>%
-    filter(abs(NES) > 1.5) %>%
-    arrange(p.adjust, desc(abs(NES))) %>%
-    slice_head(n = 10)
+ df_kegg_plot <- df_kegg_sig %>%
+  filter(abs(NES) > 1.5) %>%
+  mutate(
+    gene_set_key = vapply(
+      as.character(ID),
+      function(id) paste(
+        sort(unique(gsea_kegg@geneSets[[id]])),
+        collapse = ";"
+      ),
+      character(1)
+    )
+  ) %>%
+  arrange(p.adjust, desc(abs(NES)), ID) %>%
+  distinct(gene_set_key, .keep_all = TRUE) %>%
+  slice_head(n = 10)
   
   if (nrow(df_kegg_plot) > 0) {
     
@@ -250,9 +267,41 @@ if (nrow(df_kegg_sig) > 0) {
 # -----------------------------
 
 message("KEGG GSEA complete.")
-message("Genes included in ranked Entrez list: ", length(gene_ranks_entrez))
-message("KEGG pathways retained after GSEA filtering: ", nrow(df_kegg))
-message("Significant KEGG pathways: ", nrow(df_kegg_sig))
+
+message("Input: DABG-filtered, sex-adjusted ranked gene list.")
+
+message(
+  "Genes included in ranked Entrez list: ",
+  length(gene_ranks_entrez)
+)
+
+message(
+  "Total KEGG pathways returned: ",
+  nrow(df_kegg)
+)
+
+message(
+  "Significant KEGG pathways: ",
+  nrow(df_kegg_sig)
+)
+
+message(
+  "Positively enriched significant KEGG pathways: ",
+  sum(df_kegg_sig$NES > 0)
+)
+
+message(
+  "Negatively enriched significant KEGG pathways: ",
+  sum(df_kegg_sig$NES < 0)
+)
+
+# Display significant KEGG enrichment results.
+
+print(
+  df_kegg_sig %>%
+    select(ID, Description, setSize, NES, pvalue, p.adjust) %>%
+    arrange(p.adjust)
+)
 
 message(
   "KEGG full results saved as: ",
@@ -262,9 +311,4 @@ message(
 message(
   "KEGG significant results saved as: ",
   file.path(gsea_table_dir, "GSEA_KEGG_significant.csv")
-)
-
-message(
-  "KEGG plot saved as: ",
-  file.path(gsea_figure_dir, "GSEA_KEGG.png")
 )
