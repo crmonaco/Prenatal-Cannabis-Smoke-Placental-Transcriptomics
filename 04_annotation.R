@@ -141,18 +141,18 @@ results_annot_filtered <- results_annot[
 # 7. Collapse probes to gene level
 # -----------------------------
 
-# When multiple probes map to the same gene symbol, retain the probe with
-# the largest absolute log2 fold change.
+# When multiple transcript clusters map to the same gene symbol,
+# retain the transcript cluster with the highest average
+# normalized log2 expression across samples.
 
 results_collapsed <- results_annot_filtered %>%
   group_by(SYMBOL) %>%
   slice_max(
-    order_by = abs(logFC),
+    order_by = AveExpr,
     n = 1,
     with_ties = FALSE
   ) %>%
   ungroup()
-
 
 # -----------------------------
 # 8. Save outputs
@@ -182,13 +182,68 @@ write.csv(
 # -----------------------------
 
 message("Annotation workflow complete.")
-message("Total probes tested: ", nrow(results_annot))
-message("Annotated probes retained: ", nrow(results_annot_filtered))
-message("Unique gene-level entries after collapsing: ", nrow(results_collapsed))
+
+message("Total DABG-filtered transcript clusters tested: ",
+        nrow(results_annot))
+
+message("Transcript clusters annotated with gene symbols: ",
+        nrow(results_annot_filtered))
+
+message("Unannotated transcript clusters: ",
+        nrow(results_annot) - nrow(results_annot_filtered))
+
+message("Percentage annotated: ",
+        round(100 * nrow(results_annot_filtered) /
+                nrow(results_annot), 2), "%")
+
+message("Unique gene-level entries after collapsing: ",
+        nrow(results_collapsed))
+
+# Significant transcript clusters before collapsing
+
+sig_annot <- subset(
+  results_annot,
+  adj.P.Val < 0.05 & abs(logFC) > 0.5
+)
+
+# Significant genes after collapsing
+
+sig_collapsed <- subset(
+  results_collapsed,
+  adj.P.Val < 0.05 & abs(logFC) > 0.5
+)
+
+message("Significant transcript clusters before collapsing: ",
+        nrow(sig_annot))
+
+message("Significant genes after collapsing: ",
+        nrow(sig_collapsed))
+
+message("Upregulated genes after collapsing: ",
+        sum(sig_collapsed$logFC > 0))
+
+message("Downregulated genes after collapsing: ",
+        sum(sig_collapsed$logFC < 0))
+
+# Check whether any significant transcript clusters
+# were excluded during annotation or collapsing.
+
+lost_sig <- sig_annot[
+  !sig_annot$PROBEID %in% sig_collapsed$PROBEID,
+  ,
+  drop = FALSE
+]
+
+message("Significant transcript clusters excluded during annotation or collapsing: ",
+        nrow(lost_sig))
+
+print(lost_sig[, c("PROBEID", "SYMBOL", "logFC", "adj.P.Val")])
+
 message(
   "Annotated full results saved as: ",
   file.path(de_output_dir, "DE_results_annotated_full.csv")
 )
+
 message(
   "Gene-level collapsed results saved as: ",
   file.path(de_output_dir, "DE_results_gene_level_collapsed.csv")
