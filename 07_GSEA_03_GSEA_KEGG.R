@@ -221,9 +221,10 @@ if (nrow(df_kegg_sig) > 0) {
       ) +
       geom_point() +
       scale_x_continuous(
-        limits = c(-x_limit, x_limit),
-        breaks = seq(-x_limit, x_limit, by = 1)
-      ) +
+  limits = c(-3, 3),
+  breaks = seq(-3, 3, by = 1),
+  labels = as.character(seq(-3, 3, by = 1))
+) +
       scale_color_gradient(
         low = "#FEE5D9",
         high = "#CB181D"
@@ -234,6 +235,10 @@ if (nrow(df_kegg_sig) > 0) {
         size = "Core genes",
         color = expression(-log[10] ~ "(adjusted P-value)")
       ) +
+    guides(
+  color = guide_colorbar(order = 1),
+  size = guide_legend(order = 2)
+) +
       theme_classic(base_size = 14) +
       theme(
         axis.text.y = element_text(size = 12),
