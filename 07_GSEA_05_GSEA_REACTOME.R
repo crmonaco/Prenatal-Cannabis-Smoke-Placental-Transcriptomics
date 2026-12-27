@@ -104,15 +104,16 @@ dir.create(
 # -----------------------------
 
 reactome_sets <- msigdbr(
+  db_species = "HS",
   species = "Mus musculus",
-  category = "C2",
-  subcategory = "CP:REACTOME"
+  collection = "C2",
+  subcollection = "CP:REACTOME"
 )
 
 reactome_term2gene <- reactome_sets %>%
   dplyr::select(
     gs_name,
-    entrez_gene
+    entrez_gene = ncbi_gene
   ) %>%
   dplyr::filter(
     !is.na(entrez_gene)
@@ -122,6 +123,11 @@ reactome_term2gene <- reactome_sets %>%
 if (nrow(reactome_term2gene) == 0) {
   stop("No Reactome gene sets were retrieved from msigdbr.")
 }
+
+message(
+  "MSigDB database version: ",
+  paste(unique(reactome_sets$db_version), collapse = ", ")
+)
 
 
 # -----------------------------
@@ -133,9 +139,9 @@ gsea_reactome <- GSEA(
   TERM2GENE = reactome_term2gene,
   minGSSize = 10,
   maxGSSize = 300,
-  pvalueCutoff = 0.05,
+  pvalueCutoff = 1,
   pAdjustMethod = "BH",
-  verbose = FALSE
+  verbose = TRUE
 )
 
 df_reactome <- as.data.frame(gsea_reactome@result)
@@ -154,8 +160,7 @@ if (nrow(df_reactome) > 0 && "core_enrichment" %in% colnames(df_reactome)) {
 }
 
 df_reactome_sig <- df_reactome %>%
-  filter(p.adjust < 0.05)
-
+  filter(!is.na(p.adjust), p.adjust < 0.05)
 
 # -----------------------------
 # 9. Save Reactome GSEA results
@@ -180,49 +185,73 @@ write.csv(
   row.names = FALSE
 )
 
-
 # -----------------------------
 # 10. Generate Reactome dot plot
 # -----------------------------
 
 if (nrow(df_reactome_sig) > 0) {
-  
+
+  # Select the top 10 significant pathways with distinct gene sets.
+
   df_reactome_plot <- df_reactome_sig %>%
-    arrange(p.adjust, desc(abs(NES))) %>%
+    mutate(
+      gene_set_key = vapply(
+        as.character(ID),
+        function(id) paste(
+          sort(unique(gsea_reactome@geneSets[[id]])),
+          collapse = ";"
+        ),
+        character(1)
+      )
+    ) %>%
+    arrange(p.adjust, desc(abs(NES)), ID) %>%
+    distinct(gene_set_key, .keep_all = TRUE) %>%
     slice_head(n = 10)
-  
+
   if (nrow(df_reactome_plot) > 0) {
-    
+
     df_reactome_plot$Description <- gsub(
       "REACTOME_",
       "",
       df_reactome_plot$Description
     )
-    
+
     df_reactome_plot$Description <- gsub(
       "_",
       " ",
       df_reactome_plot$Description
     )
-    
+
     df_reactome_plot$Description <- str_to_title(
       tolower(df_reactome_plot$Description)
     )
-    
+    # Correct scientific abbreviation capitalization.
+
+df_reactome_plot$Description <- gsub(
+  "\\bMrna\\b", "mRNA",
+  df_reactome_plot$Description
+)
+
+df_reactome_plot$Description <- gsub(
+  "\\bAtp\\b", "ATP",
+  df_reactome_plot$Description
+)
+
+df_reactome_plot$Description <- gsub(
+  "\\bSlc\\b", "SLC",
+  df_reactome_plot$Description
+)
+
     df_reactome_plot$Description <- str_wrap(
       df_reactome_plot$Description,
       width = 40
     )
-    
-    x_limit <- max(
-      abs(df_reactome_plot$NES),
-      na.rm = TRUE
-    )
-    
-    x_limit <- ceiling(
-      (x_limit + 0.2) * 2
-    ) / 2
-    
+
+    # Confirm that all plotted NES values fall within
+    # the standardized axis limits.
+
+    stopifnot(all(abs(df_reactome_plot$NES) <= 3))
+
     p_reactome <- ggplot(
       df_reactome_plot,
       aes(
@@ -239,8 +268,9 @@ if (nrow(df_reactome_sig) > 0) {
       ) +
       geom_point() +
       scale_x_continuous(
-        limits = c(-x_limit, x_limit),
-        breaks = seq(-x_limit, x_limit, by = 1)
+        limits = c(-3, 3),
+        breaks = seq(-3, 3, by = 1),
+        labels = as.character(seq(-3, 3, by = 1))
       ) +
       scale_color_gradient(
         low = "#FEE5D9",
@@ -252,6 +282,10 @@ if (nrow(df_reactome_sig) > 0) {
         size = "Core genes",
         color = expression(-log[10] ~ "(adjusted P-value)")
       ) +
+      guides(
+        color = guide_colorbar(order = 1),
+        size = guide_legend(order = 2)
+      ) +
       theme_classic(base_size = 14) +
       theme(
         axis.text.y = element_text(size = 12),
@@ -260,7 +294,7 @@ if (nrow(df_reactome_sig) > 0) {
         legend.title = element_text(size = 12),
         legend.text = element_text(size = 11)
       )
-    
+
     ggsave(
       file.path(gsea_figure_dir, "GSEA_REACTOME.png"),
       p_reactome,
@@ -268,16 +302,17 @@ if (nrow(df_reactome_sig) > 0) {
       height = 5,
       dpi = 300
     )
-    
+
   } else {
-    
+
     message("No significant Reactome pathways available for plotting.")
   }
-  
+
 } else {
-  
+
   message("No significant Reactome pathways found at p.adjust < 0.05.")
 }
+
 
 
 # -----------------------------
