@@ -1,12 +1,12 @@
 # 05_visualization_DE.R
 #
 # Purpose:
-# Generate differential-expression visualizations from annotated gene-level
-# limma results, including a volcano plot and a heatmap of significantly
-# differentially expressed genes.
+# Generate differential-expression visualizations from DABG-filtered,
+# annotated gene-level limma results, including a volcano plot and
+# a sex-adjusted heatmap of significantly differentially expressed genes.
 #
 # Inputs:
-# - data/processed/expr_sampleinfo_processed.RData
+# - data/processed/expr_sampleinfo_DABG_filtered.RData
 # - results/differential_expression/DE_results_gene_level_collapsed.csv
 #
 # Outputs:
@@ -32,9 +32,9 @@ library(limma)     # version 3.66.0
 # 2. Load processed data and DE results
 # -----------------------------
 
-load("data/processed/expr_sampleinfo_processed.RData")
+load("data/processed/expr_sampleinfo_DABG_filtered.RData")
 
-expr <- as.matrix(expr)
+expr <- as.matrix(expr_filtered)
 sample_info <- as.data.frame(sample_info)
 
 de_output_dir <- "results/differential_expression"
@@ -44,6 +44,11 @@ results_annot <- read.csv(
   check.names = FALSE,
   stringsAsFactors = FALSE
 )
+
+stopifnot(nrow(expr) == 15670)
+stopifnot(ncol(expr) == 14)
+stopifnot(nrow(sample_info) == 14)
+stopifnot(nrow(results_annot) == 14834)
 
 
 # -----------------------------
@@ -72,6 +77,7 @@ required_results_columns <- c(
   "PROBEID",
   "SYMBOL",
   "logFC",
+  "P.Value",
   "adj.P.Val"
 )
 
@@ -152,7 +158,10 @@ results_annot <- results_annot %>%
 if (nrow(results_annot) == 0) {
   stop("No differential-expression result probes matched row names in expr.")
 }
-
+  
+stopifnot(nrow(results_annot) == 14834)
+stopifnot(!anyDuplicated(results_annot$PROBEID))
+stopifnot(!anyDuplicated(results_annot$SYMBOL))
 
 # -----------------------------
 # 6. Create output directory and settings
@@ -196,23 +205,23 @@ results_annot <- results_annot %>%
       .Machine$double.xmin
     ),
     neg_log10_adjP = -log10(adj.P.Val_plot),
-    DE_status = case_when(
-      adj.P.Val < padj_cutoff &
-        logFC >= logFC_cutoff ~ "Upregulated",
-      
-      adj.P.Val < padj_cutoff &
-        logFC <= -logFC_cutoff ~ "Downregulated",
-      
-      TRUE ~ "Not significant"
-    )
+   DE_status = case_when(
+  adj.P.Val < padj_cutoff &
+    logFC > logFC_cutoff ~ "Upregulated",
+
+  adj.P.Val < padj_cutoff &
+    logFC < -logFC_cutoff ~ "Downregulated",
+
+  TRUE ~ "Not significant"
+)
   )
 
 top_genes <- results_annot %>%
   filter(
     adj.P.Val < padj_cutoff,
-    abs(logFC) >= logFC_cutoff
+    abs(logFC) > logFC_cutoff
   ) %>%
-  arrange(adj.P.Val) %>%
+  arrange(adj.P.Val, P.Value) %>%
   slice_head(n = 15) %>%
   mutate(
     label_nudge_x = if_else(
@@ -299,7 +308,7 @@ volcano_plot <- ggplot(
     y = volcano_y_limit - 0.08,
     label = negative_fc_label,
     parse = TRUE,
-    hjust = 0.5,
+    hjust = 1.1,
     vjust = 1,
     size = 4,
     color = "grey30"
@@ -310,7 +319,7 @@ volcano_plot <- ggplot(
     y = volcano_y_limit - 0.08,
     label = positive_fc_label,
     parse = TRUE,
-    hjust = 0.5,
+    hjust = -0.1,
     vjust = 1,
     size = 4,
     color = "grey30"
@@ -382,22 +391,26 @@ dev.off()
 # 8. Select significant DE genes
 # -----------------------------
 
-sig_genes <- results_annot %>%
+# Identify all significant differentially expressed genes.
+
+sig_genes_all <- results_annot %>%
   filter(
     adj.P.Val < padj_cutoff,
-    abs(logFC) >= logFC_cutoff
+    abs(logFC) > logFC_cutoff
   ) %>%
-  arrange(adj.P.Val)
+  arrange(adj.P.Val, P.Value)
 
-if (nrow(sig_genes) == 0) {
-  stop("No genes passed the FDR and absolute log2 fold-change thresholds.")
-}
+stopifnot(nrow(sig_genes_all) == 43)
+stopifnot(sum(sig_genes_all$logFC > 0) == 10)
+stopifnot(sum(sig_genes_all$logFC < 0) == 33)
+
+# Include all significant differentially expressed genes
+# in the heatmap visualization.
+
+sig_genes <- sig_genes_all
 
 if (anyDuplicated(sig_genes$PROBEID) > 0) {
-  stop(
-    "Duplicate PROBEID values were found among significant genes. ",
-    "Ensure one representative probe per gene is retained before plotting."
-  )
+  stop("Duplicate PROBEID values were found among selected genes.")
 }
 
 write.csv(
@@ -411,23 +424,17 @@ write.csv(
 # 9. Sex-adjusted DE gene heatmap
 # -----------------------------
 
+# Extract expression values for selected DEGs.
+
 heatmap_matrix <- expr[
   sig_genes$PROBEID,
   ,
   drop = FALSE
 ]
 
-heatmap_matrix <- heatmap_matrix[
-  match(sig_genes$PROBEID, rownames(heatmap_matrix)),
-  ,
-  drop = FALSE
-]
+# Preserve the exposure-group effect while removing
+# variation attributable to fetal sex.
 
-if (any(is.na(rownames(heatmap_matrix)))) {
-  stop("One or more significant DE probes could not be matched to expr.")
-}
-
-# Preserve the exposure-group effect while removing variation attributable to fetal sex.
 exposure_design <- model.matrix(
   ~ group,
   data = sample_info
@@ -438,6 +445,8 @@ heatmap_matrix_sex_adjusted <- removeBatchEffect(
   batch = sample_info$sex,
   design = exposure_design
 )
+
+# Row-wise z-score transformation.
 
 heatmap_scaled <- t(
   scale(
@@ -450,6 +459,9 @@ heatmap_scaled <- heatmap_scaled[
   ,
   drop = FALSE
 ]
+
+stopifnot(nrow(heatmap_scaled) == 43)
+stopifnot(ncol(heatmap_scaled) == 14)
 
 if (nrow(heatmap_scaled) == 0) {
   stop("No genes remained after sex adjustment and row-wise z-score scaling.")
@@ -501,7 +513,7 @@ if (any(is.na(annotation_col$Group)) ||
 png(
   file.path(output_dir, "DE_genes_heatmap_sex_adjusted.png"),
   width = 10,
-  height = 8.5,
+  height = 11,
   units = "in",
   res = 300
 )
@@ -535,12 +547,15 @@ dev.off()
 # -----------------------------
 # 10. Summary
 # -----------------------------
-
 message("Differential-expression visualization workflow complete.")
+message("Input: DABG-filtered expression matrix.")
+message("Transcript clusters tested by limma: ", nrow(expr))
 message("Genes plotted in volcano plot: ", nrow(results_annot))
-message("Significant genes included in heatmap: ", nrow(heatmap_scaled))
-message("Upregulated genes: ", sum(results_annot$DE_status == "Upregulated"))
-message("Downregulated genes: ", sum(results_annot$DE_status == "Downregulated"))
+message("Total significant DEGs: ", nrow(sig_genes_all))
+message("Significant genes included in heatmap: ",
+        nrow(heatmap_scaled))
+message("Upregulated genes: ", sum(sig_genes_all$logFC > 0))
+message("Downregulated genes: ", sum(sig_genes_all$logFC < 0))
 
 message(
   "Volcano plot saved as: ",
