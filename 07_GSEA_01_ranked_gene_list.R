@@ -68,22 +68,45 @@ if (nrow(results_collapsed) == 0) {
   stop("Gene-level DE results file is empty.")
 }
 
+# Verify that the updated DABG-filtered gene-level results
+# are being used.
+
+stopifnot(nrow(results_collapsed) == 14834)
+stopifnot(!anyDuplicated(results_collapsed$SYMBOL))
+stopifnot(is.numeric(results_collapsed$t))
 
 # -----------------------------
 # 5. Filter genes with valid rank information
 # -----------------------------
 
 results_filtered <- results_collapsed %>%
+  mutate(
+    ENTREZID = trimws(as.character(ENTREZID))
+  ) %>%
   filter(
     !is.na(ENTREZID),
     ENTREZID != "",
-    !is.na(t)
+    is.finite(t)
   )
 
 if (nrow(results_filtered) == 0) {
   stop("No genes with valid Entrez IDs and moderated t-statistics were retained.")
 }
 
+# Check whether multiple gene symbols map to the same Entrez ID.
+
+duplicate_entrez <- results_filtered %>%
+  group_by(ENTREZID) %>%
+  filter(n() > 1) %>%
+  ungroup() %>%
+  arrange(ENTREZID)
+
+print(duplicate_entrez)
+
+message(
+  "Number of duplicate Entrez entries: ",
+  sum(duplicated(results_filtered$ENTREZID))
+)
 
 # -----------------------------
 # 6. Build ranked Entrez gene list
@@ -162,9 +185,53 @@ write.csv(
 # -----------------------------
 
 message("Ranked Entrez gene list built successfully.")
-message("Input gene-level rows: ", nrow(results_collapsed))
-message("Rows retained with valid Entrez IDs and t-statistics: ", nrow(results_filtered))
-message("Unique Entrez genes in ranked list: ", length(gene_ranks_entrez))
+
+message("Input: DABG-filtered, sex-adjusted limma results.")
+
+message(
+  "Input gene-level rows: ",
+  nrow(results_collapsed)
+)
+
+message(
+  "Rows retained with valid Entrez IDs and t-statistics: ",
+  nrow(results_filtered)
+)
+
+message(
+  "Rows excluded due to missing Entrez IDs or invalid statistics: ",
+  nrow(results_collapsed) - nrow(results_filtered)
+)
+
+message(
+  "Duplicate Entrez entries removed: ",
+  nrow(results_filtered) - length(gene_ranks_entrez)
+)
+
+message(
+  "Unique Entrez genes in ranked list: ",
+  length(gene_ranks_entrez)
+)
+
+message(
+  "Positive moderated t-statistics: ",
+  sum(gene_ranks_entrez > 0)
+)
+
+message(
+  "Negative moderated t-statistics: ",
+  sum(gene_ranks_entrez < 0)
+)
+
+message(
+  "Zero moderated t-statistics: ",
+  sum(gene_ranks_entrez == 0)
+)
+
+message(
+  "Tied ranking statistics: ",
+  sum(duplicated(gene_ranks_entrez))
+)
 
 message(
   "Ranked Entrez RDS saved as: ",
