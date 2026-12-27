@@ -29,10 +29,34 @@ library(pheatmap)
 # 2. Load processed data
 # -----------------------------
 
+# Load complete normalized expression matrix
+# for assessment of expression distributions.
+
 load("data/processed/expr_sampleinfo_processed.RData")
 
-expr <- as.matrix(expr)
+expr_unfiltered <- as.matrix(expr)
+
+# Load DABG-filtered expression matrix
+# for PCA and hierarchical clustering.
+
+load("data/processed/expr_sampleinfo_DABG_filtered.RData")
+
+expr <- as.matrix(expr_filtered)
 sample_info <- as.data.frame(sample_info)
+
+# Verify matrix dimensions and sample alignment.
+
+stopifnot(nrow(expr_unfiltered) == 22206)
+stopifnot(nrow(expr) == 15670)
+stopifnot(ncol(expr) == 14)
+
+stopifnot(
+  identical(colnames(expr_unfiltered), colnames(expr))
+)
+
+stopifnot(
+  all(rownames(expr) %in% rownames(expr_unfiltered))
+)
 
 
 # -----------------------------
