@@ -1,12 +1,14 @@
 # 06_GSVA_compartment_signature_analysis.R
 #
 # Purpose:
-# Perform gene set variation analysis using curated murine placental
-# compartment-associated gene sets and test exposure-associated differences
-# in GSVA scores while adjusting for fetal sex.
+# Perform gene set variation analysis on DABG-filtered,
+# normalized log2-transformed expression data using curated
+# murine placental compartment-associated gene sets and test
+# exposure-associated differences in GSVA scores while
+# adjusting for fetal sex.
 #
 # Inputs:
-# - data/processed/expr_sampleinfo_processed.RData
+# - data/processed/expr_sampleinfo_DABG_filtered.RData
 # - results/differential_expression/DE_results_annotated_filtered.csv
 #
 # Outputs:
@@ -53,9 +55,9 @@ dir.create(
 # 4. Load processed data
 # -----------------------------
 
-load("data/processed/expr_sampleinfo_processed.RData")
+load("data/processed/expr_sampleinfo_DABG_filtered.RData")
 
-expr <- as.matrix(expr)
+expr <- as.matrix(expr_filtered)
 sample_info <- as.data.frame(sample_info)
 
 results_annot <- read.csv(
@@ -63,6 +65,11 @@ results_annot <- read.csv(
   stringsAsFactors = FALSE,
   check.names = FALSE
 )
+
+stopifnot(nrow(expr) == 15670)
+stopifnot(ncol(expr) == 14)
+stopifnot(nrow(sample_info) == 14)
+stopifnot(nrow(results_annot) == 14975)
 
 
 # -----------------------------
@@ -213,6 +220,13 @@ if (!all(colnames(expr_matrix) == sample_info$processed_column)) {
   stop("Gene-level expression matrix columns are not aligned with sample metadata.")
 }
 
+# Verify gene-level expression matrix dimensions.
+
+stopifnot(nrow(expr_matrix) == 14834)
+stopifnot(ncol(expr_matrix) == 14)
+stopifnot(!anyDuplicated(rownames(expr_matrix)))
+stopifnot(!anyNA(expr_matrix))
+
 
 # -----------------------------
 # 8. Define compartment-associated gene sets
@@ -251,14 +265,34 @@ gene_sets <- list(
 
 coverage <- data.frame(
   Signature = names(gene_sets),
+
   Genes_in_set = sapply(gene_sets, length),
+
   Genes_detected = sapply(
     gene_sets,
     function(x) length(intersect(x, rownames(expr_matrix)))
   ),
+
   Coverage = sapply(
     gene_sets,
-    function(x) length(intersect(x, rownames(expr_matrix))) / length(x)
+    function(x) length(intersect(x, rownames(expr_matrix))) /
+      length(x)
+  ),
+
+  Genes_retained = sapply(
+    gene_sets,
+    function(x) paste(
+      intersect(x, rownames(expr_matrix)),
+      collapse = "; "
+    )
+  ),
+
+  Genes_missing = sapply(
+    gene_sets,
+    function(x) paste(
+      setdiff(x, rownames(expr_matrix)),
+      collapse = "; "
+    )
   )
 )
 
@@ -268,8 +302,17 @@ write.csv(
   row.names = FALSE
 )
 
+print(coverage)
+
+if (any(coverage$Coverage < 1)) {
+  warning(
+    "One or more compartment-associated genes are absent ",
+    "from the filtered gene-level expression matrix."
+  )
+}
+
 if (any(coverage$Genes_detected < 3)) {
-  warning("One or more GSVA gene sets has fewer than 3 detected genes.")
+  stop("One or more GSVA gene sets has fewer than 3 detected genes.")
 }
 
 
@@ -361,13 +404,32 @@ write.csv(
 # 13. Summary
 # -----------------------------
 
-message("GSVA compartment-signature analysis complete.")
-message("Signatures analyzed: ", nrow(gsva_scores))
+message("GSVA compartment-associated gene set analysis complete.")
+
+message("Input: DABG-filtered expression matrix.")
+
+message("Transcript clusters retained after DABG filtering: ",
+        nrow(expr))
+
+message("Unique gene-level entries used as GSVA input: ",
+        nrow(expr_matrix))
+
+message("Gene sets analyzed: ", nrow(gsva_scores))
+
 message("Samples included: ", ncol(gsva_scores))
+
 message(
-  "Significant GSVA signatures at FDR < 0.05: ",
+  "Significant GSVA gene sets at FDR < 0.05: ",
   sum(gsva_results$adj.P.Val < 0.05)
 )
+
+# Report gene set coverage.
+
+print(coverage)
+
+# Report exposure-associated GSVA results.
+
+print(gsva_results)
 
 message(
   "GSVA plotting data saved as: ",
