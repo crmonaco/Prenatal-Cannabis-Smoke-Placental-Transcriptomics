@@ -1,4 +1,4 @@
-# 03_limma_differential_expression.R
+# 03a_limma_differential_expression.R
 #
 # Purpose:
 # Perform differential expression analysis on normalized log2-transformed
