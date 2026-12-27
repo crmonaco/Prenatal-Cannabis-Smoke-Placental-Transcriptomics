@@ -104,14 +104,15 @@ dir.create(
 # -----------------------------
 
 msig_hallmark <- msigdbr(
+  db_species = "HS",
   species = "Mus musculus",
-  category = "H"
+  collection = "H"
 )
 
 hallmark_sets <- msig_hallmark %>%
   dplyr::select(
     gs_name,
-    entrez_gene
+    entrez_gene = ncbi_gene
   ) %>%
   dplyr::filter(
     !is.na(entrez_gene)
@@ -122,6 +123,10 @@ if (nrow(hallmark_sets) == 0) {
   stop("No Hallmark gene sets were retrieved from msigdbr.")
 }
 
+message(
+  "MSigDB database version: ",
+  paste(unique(msig_hallmark$db_version), collapse = ", ")
+)
 
 # -----------------------------
 # 7. Run Hallmark GSEA
@@ -132,13 +137,12 @@ gsea_hallmark <- GSEA(
   TERM2GENE = hallmark_sets,
   minGSSize = 10,
   maxGSSize = 500,
-  pvalueCutoff = 0.05,
+  pvalueCutoff = 1,
   pAdjustMethod = "BH",
   verbose = FALSE
 )
 
 df_hallmark <- as.data.frame(gsea_hallmark@result)
-
 
 # -----------------------------
 # 8. Add core gene counts
@@ -153,7 +157,7 @@ if (nrow(df_hallmark) > 0 && "core_enrichment" %in% colnames(df_hallmark)) {
 }
 
 df_hallmark_sig <- df_hallmark %>%
-  filter(p.adjust < 0.05)
+  filter(!is.na(p.adjust), p.adjust < 0.05)
 
 
 # -----------------------------
@@ -187,8 +191,19 @@ write.csv(
 if (nrow(df_hallmark_sig) > 0) {
   
   df_hallmark_plot <- df_hallmark_sig %>%
-    arrange(p.adjust, desc(abs(NES))) %>%
-    slice_head(n = 10)
+  mutate(
+    gene_set_key = vapply(
+      as.character(ID),
+      function(id) paste(
+        sort(unique(gsea_hallmark@geneSets[[id]])),
+        collapse = ";"
+      ),
+      character(1)
+    )
+  ) %>%
+  arrange(p.adjust, desc(abs(NES)), ID) %>%
+  distinct(gene_set_key, .keep_all = TRUE) %>%
+  slice_head(n = 10)
   
   if (nrow(df_hallmark_plot) > 0) {
     
@@ -213,14 +228,10 @@ if (nrow(df_hallmark_sig) > 0) {
       width = 40
     )
     
-    x_limit <- max(
-      abs(df_hallmark_plot$NES),
-      na.rm = TRUE
-    )
-    
-    x_limit <- ceiling(
-      (x_limit + 0.2) * 2
-    ) / 2
+# Confirm that all plotted NES values fall within
+# the standardized axis limits.
+
+stopifnot(all(abs(df_hallmark_plot$NES) <= 3))
     
     p_hallmark <- ggplot(
       df_hallmark_plot,
@@ -237,10 +248,11 @@ if (nrow(df_hallmark_sig) > 0) {
         linewidth = 0.5
       ) +
       geom_point() +
-      scale_x_continuous(
-        limits = c(-x_limit, x_limit),
-        breaks = seq(-x_limit, x_limit, by = 1)
-      ) +
+     scale_x_continuous(
+  limits = c(-3, 3),
+  breaks = seq(-3, 3, by = 1),
+  labels = as.character(seq(-3, 3, by = 1))
+) +
       scale_color_gradient(
         low = "#FEE5D9",
         high = "#CB181D"
@@ -251,6 +263,10 @@ if (nrow(df_hallmark_sig) > 0) {
         size = "Core genes",
         color = expression(-log[10] ~ "(adjusted P-value)")
       ) +
+    guides(
+  color = guide_colorbar(order = 1),
+  size = guide_legend(order = 2)
+) +
       theme_classic(base_size = 14) +
       theme(
         axis.text.y = element_text(size = 12),
@@ -284,10 +300,46 @@ if (nrow(df_hallmark_sig) > 0) {
 # -----------------------------
 
 message("Hallmark GSEA complete.")
-message("Genes included in ranked Entrez list: ", length(gene_ranks_entrez))
-message("Hallmark gene sets retrieved: ", length(unique(hallmark_sets$gs_name)))
-message("Hallmark pathways retained after GSEA filtering: ", nrow(df_hallmark))
-message("Significant Hallmark pathways: ", nrow(df_hallmark_sig))
+
+message("Input: DABG-filtered, sex-adjusted ranked gene list.")
+
+message(
+  "Genes included in ranked Entrez list: ",
+  length(gene_ranks_entrez)
+)
+
+message(
+  "Hallmark gene sets retrieved: ",
+  length(unique(hallmark_sets$gs_name))
+)
+
+message(
+  "Total Hallmark pathways returned: ",
+  nrow(df_hallmark)
+)
+
+message(
+  "Significant Hallmark pathways: ",
+  nrow(df_hallmark_sig)
+)
+
+message(
+  "Positively enriched significant Hallmark pathways: ",
+  sum(df_hallmark_sig$NES > 0)
+)
+
+message(
+  "Negatively enriched significant Hallmark pathways: ",
+  sum(df_hallmark_sig$NES < 0)
+)
+
+# Display significant Hallmark enrichment results.
+
+print(
+  df_hallmark_sig %>%
+    select(ID, Description, setSize, NES, pvalue, p.adjust) %>%
+    arrange(p.adjust)
+)
 
 message(
   "Hallmark full results saved as: ",
