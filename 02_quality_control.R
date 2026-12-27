@@ -275,7 +275,7 @@ png(
 par(mar = c(12, 5, 3, 2))
 
 boxplot(
-  expr,
+  expr_unfiltered,
   names = sample_labels,
   col = "grey80",
   border = "grey40",
