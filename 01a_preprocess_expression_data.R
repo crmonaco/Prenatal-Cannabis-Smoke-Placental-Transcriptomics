@@ -1,9 +1,12 @@
-# 01_Preprocess_expression_data.R
+# 01a_preprocess_expression_data.R
 #
 # Purpose:
 # Import normalized Clariom S Mouse expression data and GEO-style sample metadata,
 # align metadata to expression columns, create clean analysis variables,
-# and save processed objects for downstream analysis.
+# and save the complete unfiltered expression matrix for downstream analysis.
+#
+# DABG-based low-expression filtering is performed separately in
+# 01b_DABG_expression_filtering.R.
 #
 # R version 4.5.2
 
