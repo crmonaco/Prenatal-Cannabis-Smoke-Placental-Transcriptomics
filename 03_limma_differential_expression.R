@@ -30,10 +30,18 @@ library(limma) # version 3.66.0
 # 2. Load processed data
 # -----------------------------
 
-load("data/processed/expr_sampleinfo_processed.RData")
+load("data/processed/expr_sampleinfo_DABG_filtered.RData")
 
-expr <- as.matrix(expr)
+expr <- as.matrix(expr_filtered)
 sample_info <- as.data.frame(sample_info)
+
+# Verify DABG-filtered expression matrix dimensions.
+
+stopifnot(nrow(expr) == 15670)
+stopifnot(ncol(expr) == 14)
+stopifnot(nrow(sample_info) == 14)
+stopifnot(!anyDuplicated(rownames(expr)))
+stopifnot(!anyDuplicated(sample_info$sample_id))
 
 
 # -----------------------------
@@ -144,11 +152,16 @@ logFC_cutoff <- 0.5
 
 # Each sample represents one independent pregnancy/litter.
 # Therefore, no dam/litter blocking factor was included.
+#
+# The primary additive model estimates the overall effect
+# of cannabis smoke exposure while adjusting for fetal sex.
 
 design <- model.matrix(
   ~ group + sex,
   data = sample_info
 )
+
+stopifnot(qr(design)$rank == ncol(design))
 
 write.csv(
   design,
@@ -202,7 +215,7 @@ results_ranked <- topTable(
 
 results_sig <- subset(
   results_ranked,
-  adj.P.Val < FDR_cutoff & abs(logFC) >= logFC_cutoff
+  adj.P.Val < FDR_cutoff & abs(logFC) > logFC_cutoff
 )
 
 results_sig$Direction <- ifelse(
@@ -271,12 +284,17 @@ save(
 # -----------------------------
 
 message("Differential expression analysis complete.")
+message("Input: DABG-filtered expression matrix.")
+message("Model: additive model (~ group + sex).")
 message("Contrast tested: EXP vs CTRL, adjusted for fetal sex.")
 message("Samples included: ", ncol(expr))
 message("Features tested: ", nrow(expr))
 message("FDR cutoff: ", FDR_cutoff)
 message("Absolute log2FC cutoff: ", logFC_cutoff)
-message("Approximate fold-change cutoff: ", round(2^logFC_cutoff, 2), "-fold")
+message("Approximate fold-change cutoff: ",
+        round(2^logFC_cutoff, 2), "-fold")
 message("Significant features: ", nrow(results_sig))
 message("Upregulated features: ", sum(results_sig$logFC > 0))
 message("Downregulated features: ", sum(results_sig$logFC < 0))
+
+print(table(sample_info$group, sample_info$sex))
