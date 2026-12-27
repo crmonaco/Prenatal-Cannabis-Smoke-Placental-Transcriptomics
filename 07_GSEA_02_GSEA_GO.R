@@ -110,49 +110,82 @@ gsea_go <- gseGO(
   ont = "BP",
   minGSSize = 15,
   maxGSSize = 200,
-  pvalueCutoff = 0.05,
+  pvalueCutoff = 1,
   pAdjustMethod = "BH",
   verbose = FALSE
 )
+
 
 
 # -----------------------------
 # 7. Simplify redundant GO terms
 # -----------------------------
 
-# Highly similar GO terms are removed at a semantic similarity cutoff of 0.7,
-# retaining the term with the lowest adjusted p-value.
+# Retain all GO enrichment results before significance
+# filtering and semantic similarity-based simplification.
 
-gsea_go <- simplify(
-  gsea_go,
-  cutoff = 0.7,
-  by = "p.adjust",
-  select_fun = min
-)
+df_go_full <- as.data.frame(gsea_go@result)
 
-df_go <- as.data.frame(gsea_go@result)
+# Retain significant GO terms before simplification.
 
-if (nrow(df_go) > 0 && "core_enrichment" %in% colnames(df_go)) {
-  df_go$core_genes <- ifelse(
-    is.na(df_go$core_enrichment) | df_go$core_enrichment == "",
-    0,
-    str_count(df_go$core_enrichment, "/") + 1
+df_go_sig_unsimplified <- df_go_full %>%
+  filter(!is.na(p.adjust), p.adjust < 0.05)
+
+# Create a separate GSEA object containing significant GO terms.
+
+gsea_go_sig <- gsea_go
+
+gsea_go_sig@result <- df_go_sig_unsimplified
+
+# Highly similar significant GO terms are removed at a
+# semantic similarity cutoff of 0.7, retaining the term
+# with the lowest adjusted p-value.
+
+if (nrow(df_go_sig_unsimplified) > 1) {
+
+  gsea_go_sig <- simplify(
+    gsea_go_sig,
+    cutoff = 0.7,
+    by = "p.adjust",
+    select_fun = min
   )
 }
 
-df_go_sig <- df_go %>%
-  filter(p.adjust < 0.05)
+df_go_sig <- as.data.frame(gsea_go_sig@result)
 
+# Calculate the number of core enrichment genes.
+
+df_go_sig$core_genes <- ifelse(
+  is.na(df_go_sig$core_enrichment) |
+    df_go_sig$core_enrichment == "",
+  0,
+  str_count(df_go_sig$core_enrichment, "/") + 1
+)
 
 # -----------------------------
 # 8. Save GO GSEA results
 # -----------------------------
 
+# All GO enrichment results before simplification.
+
 write.csv(
-  df_go,
+  df_go_full,
   file.path(gsea_table_dir, "GSEA_GO_full.csv"),
   row.names = FALSE
 )
+
+# Significant GO terms before simplification.
+
+write.csv(
+  df_go_sig_unsimplified,
+  file.path(
+    gsea_table_dir,
+    "GSEA_GO_significant_unsimplified.csv"
+  ),
+  row.names = FALSE
+)
+
+# Significant GO terms following simplification.
 
 write.csv(
   df_go_sig,
@@ -160,7 +193,8 @@ write.csv(
   row.names = FALSE
 )
 
-# Backwards-compatible filename
+# Backwards-compatible filename.
+
 write.csv(
   df_go_sig,
   file.path(gsea_table_dir, "GSEA_GO.csv"),
@@ -173,12 +207,23 @@ write.csv(
 # -----------------------------
 
 if (nrow(df_go_sig) > 0) {
-  
+
   df_go_plot <- df_go_sig %>%
     filter(abs(NES) > 1.5) %>%
-    arrange(p.adjust, desc(abs(NES))) %>%
+    mutate(
+      gene_set_key = vapply(
+        as.character(ID),
+        function(id) paste(
+          sort(unique(gsea_go@geneSets[[id]])),
+          collapse = ";"
+        ),
+        character(1)
+      )
+    ) %>%
+    arrange(p.adjust, desc(abs(NES)), ID) %>%
+    distinct(gene_set_key, .keep_all = TRUE) %>%
     slice_head(n = 10)
-  
+
   if (nrow(df_go_plot) > 0) {
     
     df_go_plot$Description <- str_wrap(
@@ -257,9 +302,51 @@ if (nrow(df_go_sig) > 0) {
 # -----------------------------
 
 message("GO GSEA complete.")
-message("Genes included in ranked Entrez list: ", length(gene_ranks_entrez))
-message("GO terms retained after GSEA and simplification: ", nrow(df_go))
-message("Significant GO terms: ", nrow(df_go_sig))
+
+message("Input: DABG-filtered, sex-adjusted ranked gene list.")
+
+message(
+  "Genes included in ranked Entrez list: ",
+  length(gene_ranks_entrez)
+)
+
+message(
+  "Total GO terms returned before simplification: ",
+  nrow(df_go_full)
+)
+
+message(
+  "Significant GO terms before simplification: ",
+  nrow(df_go_sig_unsimplified)
+)
+
+message(
+  "Significant GO terms after simplification: ",
+  nrow(df_go_sig)
+)
+
+message(
+  "Redundant significant GO terms removed: ",
+  nrow(df_go_sig_unsimplified) - nrow(df_go_sig)
+)
+
+message(
+  "Positively enriched significant GO terms: ",
+  sum(df_go_sig$NES > 0)
+)
+
+message(
+  "Negatively enriched significant GO terms: ",
+  sum(df_go_sig$NES < 0)
+)
+
+# Display significant GO enrichment results.
+
+print(
+  df_go_sig %>%
+    select(ID, Description, setSize, NES, pvalue, p.adjust) %>%
+    arrange(p.adjust)
+)
 
 message(
   "GO full results saved as: ",
@@ -269,9 +356,4 @@ message(
 message(
   "GO significant results saved as: ",
   file.path(gsea_table_dir, "GSEA_GO_significant.csv")
-)
-
-message(
-  "GO plot saved as: ",
-  file.path(gsea_figure_dir, "GSEA_GO.png")
 )
